@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+raw_html/
+saved_html/
+# 수집 데이터는 재배포 금지 → 깃허브에 올리지 않고 구글 드라이브에 따로 백업
+data/
+*.xlsx
+*.csv

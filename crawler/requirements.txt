@@ -1,0 +1,5 @@
+requests>=2.31
+beautifulsoup4>=4.12
+openpyxl>=3.1
+# open_batch.py --auto 모드에서만 필요
+pyautogui>=0.9
