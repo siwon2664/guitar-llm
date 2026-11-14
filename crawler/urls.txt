@@ -1,1 +1,0 @@
-# 이전 버전용 파일이야. 이제 urls_fender.txt / urls_gibson.txt를 써. 지워도 돼.

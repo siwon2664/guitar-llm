@@ -121,4 +121,3 @@ python spec_crawler.py --brand prs extract-links saved_html\prs_lists
 | `requirements.txt` | 필요한 패키지 |
 | `raw_html/` | 받은 HTML 캐시 (자동 생성, 공개 금지) |
 | `data/specs_<brand>.csv` | 결과 (자동 생성) |
-| `fender_crawler.py` | 이전 버전. 지워도 돼 |

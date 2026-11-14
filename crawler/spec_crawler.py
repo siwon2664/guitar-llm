@@ -97,6 +97,66 @@ BRANDS = {
         # 이 영역 안에서만 스펙을 읽음 (가격·리뷰 등 잡음 제외)
         "spec_css": "[class*=specifications-content]",
     },
+    "epiphone": {
+        "name": "Epiphone",
+        "base": "https://www.gibson.com",      # epiphone.com → gibson.com/products/epiphone-* 로 이전됨, Gibson과 같은 페이지 템플릿
+        "url_keywords": [],
+        "url_handle_prefix": "epiphone-",      # Gibson sitemap에서 이 접두사 제품만
+        "url_exclude": [
+            "left-handed", "lefty", "tomerge1", "tomerge2", "tomerge3",
+            "strap", "strings", "pick", "picks", "cable", "tee", "t", "shirt", "hoodie", "hat",
+            "stool", "flag", "capo", "patch", "pennant", "trucker", "sign", "mandobird", "sticker", "poster", "mug", "book", "gift-card", "stand", "polish", "cloth", "pickup", "toggle", "switch", "knob", "probucker",
+            "amp", "multi-effects", "accessory", "accessories", "kit",
+            "banjo", "mandolin", "f-5", "f-5g", "dobro", "ukulele",
+        ],
+        # 케이스·긱백 단품 (기타 포함 패키지 'incl-hard-case'는 남김)
+        "url_exclude_re": r"(^epiphone-epiphone-)|(-(hard|epilite|hardshell)?-?case(-black)?$)|(-gig-bag$)|(^epiphone-gig-bag-)",
+        "other_brands": [],
+        "model_re": r"Model\s*:?\s*([A-Z0-9]{8,14})\b",
+        "url_model_re": None,
+        "spec_css": "[class*=specifications-content]",
+    },
+    # FMIC(펜더 계열) 사이트 공통 템플릿: <tr id="product-spec-..."><th class=spec-name/><td class=spec-value/>
+    "charvel": {
+        "name": "Charvel", "base": "https://www.charvel.com",
+        "url_keywords": [], "url_exclude": [], "other_brands": [],
+        "model_re": r"(?!)", "url_model_re": r"/(\d{10})(?:[/?#]|$)",
+        "spec_css": "table:has(th.spec-name)",
+    },
+    "gretsch": {
+        "name": "Gretsch", "base": "https://www.gretschguitars.com",
+        "url_keywords": [], "url_exclude": [], "other_brands": [],
+        "model_re": r"(?!)", "url_model_re": r"/(\d{10})(?:[/?#]|$)",
+        "spec_css": "table:has(th.spec-name)",
+    },
+    # Shopify: <div class=product-specs-props><h4/><p/></div>
+    "jackson": {
+        "name": "Jackson", "base": "https://www.jacksonguitars.com",
+        "url_keywords": [], "url_exclude": [], "other_brands": [],
+        "model_re": r"(?!)", "url_model_re": r"/products/([^/?#]+)",
+        "spec_css": ".product-specs-lists",
+    },
+    "musicman": {
+        "name": "Ernie Ball Music Man", "base": "https://www.music-man.com",
+        "url_keywords": [], "url_exclude": [], "other_brands": [],
+        "model_re": r"(?!)", "url_model_re": r"/instruments/(?:guitars|basses)/([^/?#]+)",
+        "spec_css": "table.mm-instrument__spec-table",
+        "aliases": {"neck_radius": "fingerboard_radius", "neck_width": "nut_width", "neck_attachment": "neck_joint",
+                    "fret_markers": "position_inlays", "body_colors": "color", "pickups": "pickup_configuration",
+                    "body_bindings": "body_binding", "left_handed": ""},
+    },
+    # NetSuite: <div class=pdp_underscore><div class=product-fields-title/><div class=product-field-text/></div>
+    "schecter": {
+        "name": "Schecter", "base": "https://www.schecterguitars.com",
+        "url_keywords": [], "url_exclude": [], "other_brands": [],
+        "model_re": r"(?!)", "url_model_re": r"schecterguitars\.com/([^/?#]+)",
+        "spec_css": ".product-fields",
+        "pair_css": (".pdp_underscore", ".product-fields-title", ".product-field-text"),
+        "aliases": {"scale": "scale_length", "fretboard_material": "fingerboard_material", "item_number": "model_number",
+                    "guitar_color_shown": "color", "guitar_colors": "colors", "dexterity": "orientation",
+                    "construction": "neck_joint", "top_material": "body_top", "knobs": "control_knobs",
+                    "side_dot_markers": "side_dots", "hardware_color": "hardware_finish", "thickness": "neck_thickness"},
+    },
     "prs": {
         "name": "PRS",
         "base": "https://prsguitars.com",
@@ -354,6 +414,12 @@ def parse_product(html: str, url: str = "") -> dict:
             url = tag.get("href") or tag.get("content") or ""
 
     pairs = _pairs_from_jsonld(soup)
+    if BRAND.get("pair_css"):   # 라벨·값이 클래스 이름으로만 구분되는 사이트 (Schecter)
+        row_css, label_css, value_css = BRAND["pair_css"]
+        for row in soup.select(row_css):
+            lab, val = row.select_one(label_css), row.select_one(value_css)
+            if lab and val:
+                pairs.append((lab.get_text(" "), val.get_text(" ")))
     areas = soup.select(BRAND["spec_css"]) if BRAND.get("spec_css") else []
     for area in areas or [soup]:
         pairs += _pairs_from_dl(area)
@@ -606,6 +672,10 @@ def refine_urls(urls):
         if any(h.startswith(b) for b in BRAND["other_brands"]):
             continue
         if any(has_term(h, k) for k in BRAND["url_exclude"]):
+            continue
+        if BRAND.get("url_handle_prefix") and not h.startswith(BRAND["url_handle_prefix"]):
+            continue
+        if BRAND.get("url_exclude_re") and re.search(BRAND["url_exclude_re"], h):
             continue
         out.append(u)
     return out, dedupe_colors(out)

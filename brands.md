@@ -8,10 +8,9 @@
 |---|---|
 | 수집 완료 — 직접 저장 | Fender, Gibson, PRS |
 | 수집 완료 — 크롤링 | Suhr, Yamaha, Taylor, James Tyler, Don Grosh, Chapman |
-| 직접 저장 필요 (봇 차단 또는 스펙이 JS로 로드) | Jackson, Charvel, Gretsch, Music Man, Epiphone(gibson.com) |
+| 직접 저장 필요 (봇 차단 또는 스펙이 JS로 로드) — URL 목록 완료 | Jackson, Charvel, Gretsch, Music Man, Epiphone(gibson.com), Schecter |
 | 약관상 자동 수집 금지 → 크롤링 안 함 | ESP, Ibanez, Martin, Fodera |
 | 페이지에 스펙 표 없음 | LSL, Luxxtone, Xotic (설명문·이미지 위주) |
-| 확인 불가 | Schecter (JS 전용 사이트 — 약관·스펙 모두 서버에서 안 보임) |
 | 제외 권장 | Zemaitis |
 | 보류 (직접 확인 필요) | Mayones, SAITO |
 
@@ -56,3 +55,13 @@
 2. **Suhr, Schecter는 모델 수가 많아서** 크롤러 설정을 추가할 가치가 있음
 3. Zemaitis는 AI 학습 거부를 명시했으니 데이터에 넣지 않음
 4. Mayones, SAITO는 브라우저로 `사이트주소/robots.txt`를 열어 AI 봇 차단 여부를 확인한 뒤 결정
+
+### 2026-11-14 URL 목록 작성
+| 브랜드 | 목록 파일 | 모델 수 | 만든 방법 | 메모 |
+|---|---|---|---|---|
+| Epiphone | `urls_epiphone.txt` (`_all` 815개 보관) | 304 | gibson.com sitemap에서 `epiphone-*` 제품 → `spec_crawler.py --brand epiphone refine` | epiphone.com은 gibson.com/pages/epiphone로 리다이렉트. Gibson과 같은 페이지 템플릿. 굿즈·케이스·왼손·밴조·만돌린 제외. 색상 중복 제거는 Gibson처럼 완벽하지 않음 |
+| Charvel | `urls_charvel.txt` | 106 | 브라우저로 sitemap.xml 열어 추출 (서버 접속은 403) | 약관: 개인·비상업 정보 용도만, 자동 수집 금지 조항 없음. 모델당 첫 색상 1개, 왼손 제외 |
+| Gretsch | `urls_gretsch.txt` | 183 | 브라우저로 sitemap.xml (서버 403) | Charvel과 같은 FMIC 사이트 구조. 우쿨렐레·왼손 제외, 레조네이터·랩스틸은 포함 |
+| Music Man | `urls_musicman.txt` | 59 | 브라우저로 sitemap.xml (서버 403, robots는 허용) | `/instruments/<guitars 또는 basses>/<모델>/<SKU>` 기준 모델당 1개. 옛 단품 페이지(`/instruments/ernie-ball-music-man-*`)는 제외. 판매 약관만 있고 수집 관련 조항 없음 |
+| Schecter | `urls_schecter.txt` (+ 한 대씩 만든 커스텀숍 Masterworks `urls_schecter_masterworks.txt` 42개, 확인 필요 `urls_schecter_product_ids.txt` 62개) | 353 | 브라우저로 카테고리 페이지를 20초 간격으로 열어 링크 수집 | robots: 전부 허용, Crawl-delay 20. 약관: 개인 용도만, 사람보다 빠른 자동 접속 금지 → 20초 간격 준수. 제품·카테고리 페이지 모두 JS 렌더링(NetSuite). 6/7/8현·베이스 4/5현·어쿠스틱·커스텀숍·시리즈 53개 카테고리 전부 확인(6현 221개는 사이트 표기 수와 일치). 굿즈·왼손·아티스트 필터 링크 제외. `/product/번호` 링크는 다른 URL과 같은 제품일 수 있어 따로 둠. `Demon-6_2`처럼 색상별 페이지가 남아 있을 수 있음 |
+

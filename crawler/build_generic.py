@@ -26,8 +26,26 @@ INFO = {
               "기본 사양만 수집 (Custom Options 이하 제외)"),
     "chapman": ("Chapman", "chapmanguitars.com 모델 페이지", "robots.txt를 지키며 6~9초 간격으로 수집",
                 "넥 두께는 프렛 높이 포함 값(사이트 표기)"),
+    "charvel": ("Charvel", "charvel.com 제품 페이지 (sitemap.xml에서 모델당 1개 색상)",
+                "브라우저로 직접 저장한 페이지(.mhtml)에서 스펙 표(th.spec-name)만 추출",
+                "이용약관: 개인·비상업 정보 용도만. 단종돼 '제품 없음'이 뜬 페이지는 제외"),
+    "gretsch": ("Gretsch", "gretschguitars.com 제품 페이지 (sitemap.xml에서 모델당 1개 색상)",
+                "브라우저로 직접 저장한 페이지에서 스펙 표만 추출 (Charvel과 같은 FMIC 템플릿)",
+                "대부분 빈 페이지로 저장돼 다시 저장 필요 — 지금은 일부 모델만 들어 있음"),
+    "jackson": ("Jackson", "jacksonguitars.com 제품 페이지 (Shopify)",
+                "브라우저로 직접 저장한 페이지에서 스펙 영역(.product-specs-lists)만 추출",
+                "이용약관: 펜더와 같음(개인·비상업). 스펙 영역이 없는 페이지는 제외"),
+    "musicman": ("Ernie Ball Music Man", "music-man.com 모델 페이지 (/instruments/guitars|basses/<모델>)",
+                 "브라우저로 직접 저장한 페이지에서 스펙 표(table.mm-instrument__spec-table)만 추출",
+                 "모델 페이지 하나에 여러 마감이 함께 적혀 있음. 넥 폭은 너트 기준"),
+    "epiphone": ("Epiphone", "gibson.com/products/epiphone-* (epiphone.com은 gibson.com으로 이전)",
+                 "브라우저로 직접 저장한 페이지에서 스펙 영역만 추출 (Gibson과 같은 템플릿)",
+                 "스펙 영역 없이 저장된 페이지가 많아 다시 저장 필요 — 지금은 일부 모델만 들어 있음"),
+    "schecter": ("Schecter", "schecterguitars.com 제품 페이지 (카테고리 페이지에서 링크 수집)",
+                 "Crawl-delay 20초에 맞춰 링크 수집 → 브라우저로 직접 저장한 페이지에서 스펙 항목만 추출",
+                 "이용약관: 개인 용도만. 렌더링 전에 저장된 빈 페이지가 많아 다시 저장 필요 — 지금은 일부 모델만 들어 있음"),
 }
-RANGE = {"scale_length": (500, 900), "nut_width": (25, 60), "fingerboard_radius": (150, 1000),
+RANGE = {"scale_length": (500, 950), "nut_width": (25, 70), "fingerboard_radius": (150, 1000),
          "neck_depth_1st": (15, 28), "neck_depth_12th": (16, 30)}
 
 
@@ -45,6 +63,8 @@ def series_of(brand, r):
         return f"{m.group(1)}00 Series" if m else "Other"
     if brand == "yamaha":
         return r.get("series") or ""
+    if brand in ("charvel", "gretsch", "jackson"):
+        return r.get("series") or ""
     return ""
 
 
@@ -52,8 +72,17 @@ def gtype(brand, r):
     if r.get("guitar_type"):
         return r["guitar_type"]
     u = r["source_url"].lower()
-    if "bass" in u:
+    if "bass" in u or "/basses/" in u:
         return "Bass"
+    if brand == "schecter":
+        slug = u.rsplit("/", 1)[-1]
+        if re.search(r"acoustic|orleans", slug):
+            return "Acoustic"
+        if re.search(r"^(stiletto|riot|model-t|j-[45]|p-[45]|cv-[45]|mvp|devil-4|ultra-(5-)?bass|stargazer[45]|stargazer12-bass|c-[45]-|"
+                     r"sls-(elite|evil-twin)-[45]|reaper-[45]$|omen-extreme-[45]$|omen-elite-5|hellraiser-extreme-[45]|corsair-bass)", slug):
+            return "Bass"
+    if brand == "epiphone" and re.search(r"j-45|j-200|sj-200|hummingbird|dove|masterbilt|songmaker|ft-|pr-|el-capitan|l-00|aj-|ej-|texan|frontier|starling|acoustic", u):
+        return "Acoustic"
     if brand == "taylor":
         return "Electric" if "/electric/" in u else "Acoustic"
     return "Electric"
@@ -76,6 +105,11 @@ def main(brand, out):
         r["series"] = series_of(brand, r)
         r["guitar_type"] = gtype(brand, r)
         r["value_mm"] = sc.value_to_mm(r["field"], r["value_raw"]) or r["value_mm"]
+        if brand == "musicman":
+            r["model"] = re.split(r"\s+[–-]\s+", r["model"])[0].strip()   # 'DarkRay II – Black, ... | Basses' → 'DarkRay II'
+            if r["field"] == "nut_width":   # '1-5/8" (41.3 mm) at nut 2-9/16" (65.1 mm) at last fret' → 너트 값만
+                head = re.split(r"at (?:the )?nut", r["value_raw"], flags=re.I)[0]
+                r["value_mm"] = sc.value_to_mm("nut_width", head)
         r["note"] = ""
         if r["field"] in RANGE and r["value_mm"]:
             lo, hi = RANGE[r["field"]]
@@ -85,6 +119,13 @@ def main(brand, out):
                 bad = True
             if bad:
                 r["note"] = "범위 밖 수치 — mm 환산 생략"; r["value_mm"] = ""; suspect += 1
+    have = {(r["source_url"], r["model"]) for r in rs if r["field"] == "number_of_frets"}
+    for r in list(rs):   # '24 Jumbo', '22 - High profile ...' → 프렛 수 따로 (Music Man·Schecter)
+        if r["field"] == "fret_size" and (r["source_url"], r["model"]) not in have:
+            m = re.match(r"\s*(\d{2})\b", r["value_raw"])
+            if m:
+                rs.append(dict(r, field="number_of_frets", value_raw=m.group(1), value_mm="", note="프렛 항목에서 숫자만 분리"))
+                have.add((r["source_url"], r["model"]))
     F = ["brand", "series", "guitar_type", "model", "model_number", "category", "field", "value_raw", "value_mm",
          "note", "source_type", "source_url", "accessed"]
     rs.sort(key=lambda r: (r["guitar_type"], r["series"], r["model"], r["category"], r["field"]))

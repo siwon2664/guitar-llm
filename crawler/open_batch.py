@@ -21,6 +21,9 @@
   python open_batch.py --brand prs --auto       # 자동 Ctrl+S / Enter / Ctrl+W
   python open_batch.py --brand prs --auto --load-wait 8 --save-timeout 20
   python open_batch.py --brand prs --auto --batch 0   # 끝까지 안 멈추고
+  python open_batch.py --brand charvel,jackson,gretsch --auto --batch 0
+      # 여러 브랜드 한 번에. 크롬 저장 폴더는 saved_html\\_inbox 로 한 번만 맞추면
+      # 저장된 파일을 코드가 알아서 saved_html\\<브랜드>\\ 로 옮김
   python open_batch.py --brand prs --status     # 진행 상황만 보기
   python open_batch.py --brand prs --to-html    # .mhtml → .html 변환 (파싱 전에)
 """
@@ -32,8 +35,10 @@ import re
 import time
 import webbrowser
 from pathlib import Path
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parent
+SAVED = ROOT / "saved_html"
 CANON = re.compile(
     r'<link[^>]+rel=["\']canonical["\'][^>]*href=["\']([^"\']+)'
     r'|<link[^>]+href=["\']([^"\']+)["\'][^>]*rel=["\']canonical'
@@ -42,7 +47,8 @@ CANON = re.compile(
 
 
 def norm(u):
-    return u.strip().split("#")[0].split("?")[0].rstrip("/").replace("://www.", "://").lower()
+    # %E2%84%A2 같은 인코딩과 ® 같은 문자를 같은 주소로 보도록 unquote
+    return unquote(u.strip()).split("#")[0].split("?")[0].rstrip("/").replace("://www.", "://").lower()
 
 
 def load_urls(brand):
@@ -174,7 +180,29 @@ def wait_for_new_file(target, before, timeout):
     return fp          # 시간 다 됐어도 파일이 생겼으면 그걸 돌려줌
 
 
-def run_auto(todo, target, load_wait, dialog_wait, save_timeout, after_save, close_wait, batch_size):
+def move_to_brand(fp, brand):
+    """저장된 파일을 saved_html/<brand>/ 로 옮김 (이미 거기 있으면 그대로)"""
+    dest_dir = SAVED / brand
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    if fp.parent == dest_dir:
+        return fp
+    dest = dest_dir / fp.name
+    k = 2
+    while dest.exists():
+        dest = dest_dir / f"{fp.stem} ({k}){fp.suffix}"
+        k += 1
+    for _ in range(10):                      # 크롬이 아직 잡고 있으면 잠깐 기다렸다 재시도
+        try:
+            fp.replace(dest)
+            return dest
+        except PermissionError:
+            time.sleep(0.3)
+    print(f"   ! 옮기기 실패, 그대로 둠: {fp}")
+    return fp
+
+
+def run_auto(todo, load_wait, dialog_wait, save_timeout, after_save, close_wait, batch_size):
+    """todo: [(brand, url), ...]  — 크롬이 saved_html 아래 어디에 저장하든 새 파일을 찾아 브랜드 폴더로 옮김"""
     try:
         import pyautogui
     except ImportError:
@@ -183,18 +211,19 @@ def run_auto(todo, target, load_wait, dialog_wait, save_timeout, after_save, clo
     pyautogui.FAILSAFE = True    # 마우스를 왼쪽 위 구석으로 옮기면 즉시 중단
     pyautogui.PAUSE = 0.05
 
-    print("\n[자동 모드] 탭 열기 → Ctrl+S → Enter → 저장 확인 → Ctrl+W 반복")
-    print("  · 저장 대화상자의 형식/폴더는 마지막에 쓴 걸 그대로 씀 (먼저 한 번 손으로 맞춰둘 것)")
+    print("\n[자동 모드] 탭 열기 → Ctrl+S → Enter → 저장 확인 → 브랜드 폴더로 이동 → Ctrl+W 반복")
+    print(f"  · 크롬 저장 폴더는 {SAVED} 아래 아무 폴더면 됨 (예: saved_html\\_inbox)")
+    print("  · 형식은 '웹페이지, 단일 파일' (먼저 한 번 손으로 맞춰둘 것)")
     print("  · 멈추려면 마우스를 화면 왼쪽 위 구석으로, 또는 이 창에서 Ctrl+C")
     input("준비됐으면 Enter (5초 뒤 시작, 그동안 브라우저 창을 앞에 둬): ")
     time.sleep(5)
 
     ok, fail = 0, []
     try:
-        for n, u in enumerate(todo, 1):
+        for n, (brand, u) in enumerate(todo, 1):
             t0 = time.time()
-            print(f"[{n}/{len(todo)}] {u}")
-            before = set(html_files(target))
+            print(f"[{n}/{len(todo)}] ({brand}) {u}")
+            before = set(html_files(SAVED))
 
             webbrowser.open_new_tab(u)
             time.sleep(load_wait)                 # 페이지 로딩(+Cloudflare) 대기
@@ -203,21 +232,24 @@ def run_auto(todo, target, load_wait, dialog_wait, save_timeout, after_save, clo
             time.sleep(dialog_wait)               # 저장 대화상자 뜰 때까지
             pyautogui.press("enter")
 
-            fp = wait_for_new_file(target, before, save_timeout)
+            fp = wait_for_new_file(SAVED, before, save_timeout)
             if fp is None:
                 print("   ✗ 저장 확인 안 됨 (Cloudflare/로딩 지연/덮어쓰기 확인창?)")
-                fail.append(u)
+                fail.append((brand, u))
                 # 덮어쓰기 확인창 같은 게 떠 있으면 닫고 넘어감
                 pyautogui.press("esc")
                 time.sleep(0.2)
-            else:
-                c = read_canon(fp)
-                mark = "" if c == norm(u) else f"  (canonical: {c})"
-                print(f"   ✓ {fp.name}{mark}")
-                ok += 1
 
             time.sleep(after_save)                # 저장 끝나고 탭 닫기 전 여유
             pyautogui.hotkey("ctrl", "w")         # 탭 닫기
+
+            if fp is not None:
+                fp = move_to_brand(fp, brand)
+                c = read_canon(fp)
+                mark = "" if c == norm(u) else f"  (canonical: {c})"
+                print(f"   ✓ {brand}\\{fp.name}{mark}")
+                ok += 1
+
             time.sleep(close_wait)
             print(f"   ({time.time() - t0:.1f}초)")
 
@@ -231,16 +263,35 @@ def run_auto(todo, target, load_wait, dialog_wait, save_timeout, after_save, clo
         print("\n중단됨.")
 
     print(f"\n자동 저장 성공 {ok}개, 실패 {len(fail)}개")
-    for u in fail:
-        print("   실패:", u)
+    for b, u in fail:
+        print(f"   실패: ({b}) {u}")
     if fail:
-        print("실패한 건 다시 같은 명령으로 돌리거나, --load-wait 를 늘려봐.")
+        print("실패한 건 다시 같은 명령으로 돌리면 빠진 것만 다시 해.")
+
+
+def sweep_untracked(brands):
+    """예전 실행에서 _inbox 등에 남은 파일을 canonical 주소로 브랜드를 찾아 옮김"""
+    owner = {}
+    for b in brands:
+        for u in load_urls(b):
+            owner[norm(u)] = b
+    moved = 0
+    for fp in html_files(SAVED):
+        if fp.parent.parent != SAVED or fp.parent.name in owner.values():
+            continue
+        b = owner.get(read_canon(fp) or "")
+        if b:
+            move_to_brand(fp, b)
+            moved += 1
+    if moved:
+        print(f"남아 있던 파일 {moved}개를 브랜드 폴더로 옮김")
 
 
 # ---------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser(description="저장할 페이지를 브라우저 탭으로 나눠 열기")
-    ap.add_argument("--brand", required=True)
+    ap.add_argument("--brand", required=True,
+                    help="브랜드 이름. 여러 개면 쉼표로: charvel,musicman,jackson")
     ap.add_argument("--batch", type=int, default=10,
                     help="수동: 한 번에 열 탭 수 / 자동: 이 개수마다 잠깐 멈춤 (기본 10, 0이면 안 멈춤)")
     ap.add_argument("--status", action="store_true", help="진행 상황만 출력")
@@ -253,34 +304,48 @@ def main():
     ap.add_argument("--to-html", action="store_true", help=".mhtml 을 파싱용 .html 로 변환만 하고 끝")
     args = ap.parse_args()
 
-    target = ROOT / "saved_html" / args.brand
-    target.mkdir(parents=True, exist_ok=True)
+    brands = [b.strip() for b in args.brand.split(",") if b.strip()]
+    for b in brands:
+        (SAVED / b).mkdir(parents=True, exist_ok=True)
+    (SAVED / "_inbox").mkdir(parents=True, exist_ok=True)
+
     if args.to_html:
-        convert_mhtml(target)
+        for b in brands:
+            convert_mhtml(SAVED / b)
         return
 
-    urls = load_urls(args.brand)
-
+    sweep_untracked(brands)
     done = saved_urls()
-    todo = [u for u in urls if norm(u) not in done]
-    print(f"전체 {len(urls)}개 중 저장 완료 {len(urls) - len(todo)}개, 남은 것 {len(todo)}개")
-    print(f"저장 위치: {target}")
+    todo, total = [], 0
+    for b in brands:
+        urls = load_urls(b)
+        left = [u for u in urls if norm(u) not in done]
+        total += len(urls)
+        todo += [(b, u) for u in left]
+        print(f"  {b:12s} 전체 {len(urls):4d}  완료 {len(urls) - len(left):4d}  남음 {len(left):4d}")
+    print(f"합계 전체 {total}개, 남은 것 {len(todo)}개  (저장 위치: {SAVED}\\<브랜드>)")
+
     if args.status or not todo:
         if not todo:
             print(f"다 됐어! → python open_batch.py --brand {args.brand} --to-html")
-            print(f"        → python spec_crawler.py --brand {args.brand} parse-html saved_html\\{args.brand}")
         return
 
     if args.auto:
-        run_auto(todo, target, args.load_wait, args.dialog_wait, args.save_timeout,
+        run_auto(todo, args.load_wait, args.dialog_wait, args.save_timeout,
                  args.after_save, args.close_wait, args.batch)
     else:
-        run_manual(todo, args.batch)
+        for b in brands:
+            part = [u for bb, u in todo if bb == b]
+            if part:
+                print(f"\n=== {b} → 저장 폴더: {SAVED / b}")
+                run_manual(part, args.batch)
 
-    left = [u for u in urls if norm(u) not in saved_urls()]
-    print(f"\n남은 것 {len(left)}개. 다음에 같은 명령으로 이어서 하면 돼.")
+    done = saved_urls()
+    left = sum(1 for b in brands for u in load_urls(b) if norm(u) not in done)
+    print(f"\n남은 것 {left}개. 다음에 같은 명령으로 이어서 하면 돼.")
     print(f"변환: python open_batch.py --brand {args.brand} --to-html")
-    print(f"파싱: python spec_crawler.py --brand {args.brand} parse-html saved_html\\{args.brand}")
+    for b in brands:
+        print(f"파싱: python spec_crawler.py --brand {b} parse-html saved_html\\{b}")
 
 
 if __name__ == "__main__":
