@@ -31,7 +31,7 @@ INFO = {
                 "이용약관: 개인·비상업 정보 용도만. 단종돼 '제품 없음'이 뜬 페이지는 제외"),
     "gretsch": ("Gretsch", "gretschguitars.com 제품 페이지 (sitemap.xml에서 모델당 1개 색상)",
                 "브라우저로 직접 저장한 페이지에서 스펙 표만 추출 (Charvel과 같은 FMIC 템플릿)",
-                "대부분 빈 페이지로 저장돼 다시 저장 필요 — 지금은 일부 모델만 들어 있음"),
+                "사용자 크롬에는 빈 페이지가 와서 대부분 앱 내장 브라우저로 스펙 영역만 다시 받음. 단종(제품 없음) 페이지는 제외"),
     "jackson": ("Jackson", "jacksonguitars.com 제품 페이지 (Shopify)",
                 "브라우저로 직접 저장한 페이지에서 스펙 영역(.product-specs-lists)만 추출",
                 "이용약관: 펜더와 같음(개인·비상업). 스펙 영역이 없는 페이지는 제외"),
@@ -40,10 +40,10 @@ INFO = {
                  "모델 페이지 하나에 여러 마감이 함께 적혀 있음. 넥 폭은 너트 기준"),
     "epiphone": ("Epiphone", "gibson.com/products/epiphone-* (epiphone.com은 gibson.com으로 이전)",
                  "브라우저로 직접 저장한 페이지에서 스펙 영역만 추출 (Gibson과 같은 템플릿)",
-                 "스펙 영역 없이 저장된 페이지가 많아 다시 저장 필요 — 지금은 일부 모델만 들어 있음"),
+                 "스펙 영역 없이 저장된 페이지는 앱 내장 브라우저로 스펙 영역만 다시 받음"),
     "schecter": ("Schecter", "schecterguitars.com 제품 페이지 (카테고리 페이지에서 링크 수집)",
                  "Crawl-delay 20초에 맞춰 링크 수집 → 브라우저로 직접 저장한 페이지에서 스펙 항목만 추출",
-                 "이용약관: 개인 용도만. 렌더링 전에 저장된 빈 페이지가 많아 다시 저장 필요 — 지금은 일부 모델만 들어 있음"),
+                 "이용약관: 개인 용도만. 렌더링 전에 저장된 페이지는 로딩 대기를 늘려 다시 저장"),
 }
 RANGE = {"scale_length": (500, 950), "nut_width": (25, 70), "fingerboard_radius": (150, 1000),
          "neck_depth_1st": (15, 28), "neck_depth_12th": (16, 30)}
@@ -74,6 +74,8 @@ def gtype(brand, r):
     u = r["source_url"].lower()
     if "bass" in u or "/basses/" in u:
         return "Bass"
+    if brand == "gretsch" and re.search(r"/gear/build/(acoustic|folk-and-bluegrass)/", u):
+        return "Acoustic"
     if brand == "schecter":
         slug = u.rsplit("/", 1)[-1]
         if re.search(r"acoustic|orleans", slug):

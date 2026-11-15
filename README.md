@@ -25,5 +25,5 @@ pip install -r requirements.txt
 |---|---|
 | 브라우저 직접 저장(.mhtml) → `spec_crawler.py parse-html` | Fender, Gibson, PRS |
 | 크롤링 (`spec_crawler.py crawl`, `yamaha_crawl.py`, `boutique_crawl.py`) | Suhr, Yamaha, Taylor, James Tyler, Don Grosh, Chapman |
-| 브라우저 직접 저장 → `parse-html` → `build_generic.py` (2026-11-14) | Charvel 101, Jackson 240, Music Man 58, Schecter 351 |
-| 일부만 수집, 나머지 다시 저장 필요 | Epiphone 88/304, Gretsch 2/183 — `open_batch.py --auto --load-wait 12` 로 다시 저장 |
+| 브라우저 직접 저장 → `parse-html` → `build_generic.py` (2026-11-14) | Charvel 101, Jackson 247, Music Man 59, Schecter 351 |
+| 직접 저장 + 앱 내장 브라우저로 스펙 영역만 재수집 (사용자 크롬에 빈 페이지가 옴) | Epiphone 299, Gretsch 172 |

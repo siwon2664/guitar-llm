@@ -8,3 +8,6 @@ data/
 *.csv
 # 제조사 카탈로그 PDF (저작물, 사이트에서 다시 받을 수 있음)
 *.pdf
+# 백업 zip, 브라우저에서 뽑은 원본 스펙 데이터 (재배포 금지)
+*.zip
+crawler/browser_raw/
