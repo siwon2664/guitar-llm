@@ -1,4 +1,10 @@
 """data/specs_suhr.csv → suhr_specs.xlsx (models / specs / about)"""
+# 이 파일은 crawler/builders/ 안에 있음 → crawler/ 를 import 경로에 넣고, 상대 경로(data/, saved_html/ …)는 crawler/ 기준으로 맞춤
+import os as _os, sys as _sys
+from pathlib import Path as _Path
+CRAWLER_DIR = _Path(__file__).resolve().parents[1]
+_sys.path.insert(0, str(CRAWLER_DIR))
+_os.chdir(CRAWLER_DIR)   # data/specs_*.csv 등을 crawler/ 기준으로 읽음
 import csv, collections, re, sys
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment

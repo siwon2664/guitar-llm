@@ -9,6 +9,11 @@
 robots.txt(Squarespace 기본값): 모델 페이지 허용, AI 봇도 일반 규칙과 같음. 6~9초 간격.
 사용:  python boutique_crawl.py tyler|grosh|chapman
 """
+# 이 파일은 crawler/collectors/ 안에 있음 → crawler/ 를 import 경로에 넣고, 상대 경로(data/, saved_html/ …)는 crawler/ 기준으로 맞춤
+import os as _os, sys as _sys
+from pathlib import Path as _Path
+CRAWLER_DIR = _Path(__file__).resolve().parents[1]
+_sys.path.insert(0, str(CRAWLER_DIR))
 import csv
 import datetime as dt
 import hashlib

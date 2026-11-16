@@ -1,13 +1,24 @@
+# 가상환경·캐시
 .venv/
+.rag_venv/
 __pycache__/
-raw_html/
-saved_html/
+
 # 수집 데이터는 재배포 금지 → 깃허브에 올리지 않고 구글 드라이브에 따로 백업
 data/
 *.xlsx
 *.csv
-# 제조사 카탈로그 PDF (저작물, 사이트에서 다시 받을 수 있음)
-*.pdf
-# 백업 zip, 브라우저에서 뽑은 원본 스펙 데이터 (재배포 금지)
 *.zip
-crawler/browser_raw/
+
+# 원본 페이지 (브라우저 저장본, 크롤링 캐시, 앱 내장 브라우저 추출본)
+raw_html/
+saved_html/
+browser_raw/
+
+# 로컬 전용 폴더: 엑셀 결과물, 제조사 카탈로그 PDF, 백업
+exports/
+references/
+backups/
+*.pdf
+
+# RAG 인덱스 (build_index.py로 다시 만들 수 있음, 수집 데이터 포함)
+rag/index/

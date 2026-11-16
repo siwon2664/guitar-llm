@@ -4,11 +4,12 @@ spec_crawler.py parse-html 과 같지만
 - 렌더링 전에 저장된 빈 페이지, '제품 없음' 페이지, 스펙 영역이 없는 페이지는 건너뛰고 개수를 보여줌
 - 원래 주소는 같은 이름의 .mhtml 맨 앞(Snapshot-Content-Location)에서 읽음
 - 같은 URL을 두 번 저장한 경우 하나만 씀
-끝나면: python build_generic.py <brand> data  → data/<brand>_specs.xlsx
+끝나면: python builders/build_generic.py <brand> data  → data/<brand>_specs.xlsx
 """
 import sys, glob, os, re, datetime as dt, collections
 from pathlib import Path
-sys.path.insert(0, '.')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+os.chdir(os.path.dirname(os.path.abspath(__file__)))   # saved_html/, data/ 는 crawler/ 기준
 brand = sys.argv[1]; sys.argv = ['x']   # 사용: python parse_saved.py <brand>
 import spec_crawler as sc
 sc.set_brand(brand)

@@ -13,7 +13,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]   # crawler/
 EXTS = (".html", ".htm", ".mhtml", ".mht")
 CANON = re.compile(
     r'<link[^>]+rel=["\']canonical["\'][^>]*href=["\']([^"\']+)'
@@ -46,7 +46,7 @@ def main():
     ap.add_argument("--brand", required=True)
     a = ap.parse_args()
 
-    urls = [l.strip() for l in (ROOT / f"urls_{a.brand}.txt").read_text(encoding="utf-8").splitlines()
+    urls = [l.strip() for l in (ROOT / "urls" / f"urls_{a.brand}.txt").read_text(encoding="utf-8").splitlines()
             if l.strip() and not l.startswith("#")]
     want = {norm(u): u for u in urls}
     folder = ROOT / "saved_html" / a.brand

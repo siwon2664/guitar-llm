@@ -1,7 +1,7 @@
 ﻿# 본가 PC 세팅: 가상환경 + 패키지 + 구글 드라이브 데이터 복원
-# 실행: powershell -ExecutionPolicy Bypass -File .\setup_home.ps1
+# 실행 (프로젝트 루트에서): powershell -ExecutionPolicy Bypass -File .\scripts\setup_home.ps1
 $ErrorActionPreference = 'Stop'
-$root = $PSScriptRoot
+$root = Split-Path $PSScriptRoot -Parent   # scripts\ 의 상위 = 프로젝트 루트
 $crawler = Join-Path $root 'crawler'
 
 # 1) Python 확인
@@ -12,11 +12,11 @@ catch {
     exit 1
 }
 
-# 2) 가상환경
-Set-Location $crawler
+# 2) 가상환경 (프로젝트 루트에 하나)
+Set-Location $root
 if (-not (Test-Path '.venv')) { Write-Host "[2/4] .venv 생성"; python -m venv .venv }
 else { Write-Host "[2/4] .venv 이미 있음" }
-$py = Join-Path $crawler '.venv\Scripts\python.exe'
+$py = Join-Path $root '.venv\Scripts\python.exe'
 
 # 3) 패키지
 Write-Host "[3/4] 패키지 설치"
@@ -39,12 +39,14 @@ if (-not $zip) {
         Copy-Item "$($dataDir.FullName)\*" (Join-Path $crawler 'data') -Recurse -Force
         Write-Host "  data -> crawler\data"
     }
+    $exports = Join-Path $root 'exports'
+    New-Item $exports -ItemType Directory -Force | Out-Null
     Get-ChildItem $tmp -Filter *.xlsx -Recurse | ForEach-Object {
-        Copy-Item $_.FullName $root -Force; Write-Host "  $($_.Name) -> 프로젝트 루트"
+        Copy-Item $_.FullName $exports -Force; Write-Host "  $($_.Name) -> exports"
     }
     Remove-Item $tmp -Recurse -Force
 }
 
 Write-Host "`n완료. 확인:" -ForegroundColor Green
 & $py -c "import requests, bs4, openpyxl, pyautogui; print('패키지 OK')"
-Write-Host "다음부터는 crawler 폴더에서  .venv\Scripts\activate  로 시작하면 돼요."
+Write-Host "다음부터는 프로젝트 루트에서  .venv\Scripts\activate  후  cd crawler  로 시작하면 돼요."

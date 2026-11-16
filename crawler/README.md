@@ -1,123 +1,79 @@
-# 기타 스펙 수집기 (개인 학습용)
+# crawler/ — 기타 스펙 수집기
 
-제조사 공식 사이트의 기타 제품 페이지에서 **스펙 표의 "항목: 값"만** 모아 CSV로 저장해.
-지원 브랜드: `fender`, `gibson`, `prs`
+제조사 공식 사이트의 기타 제품 페이지에서 **스펙 표의 "항목: 값"만** 뽑아 `data/specs_<brand>.csv`로 저장한다.
+CSV 형식은 [`docs/data_schema.md`](../docs/data_schema.md), 브랜드별 수집 방식은 [`docs/brands.md`](../docs/brands.md) 참고.
 
-결과 형식은 `guitar_specs_pilot.csv`와 같고, `accessed`(수집일) 열이 하나 더 있어.
+모든 명령은 **`crawler/` 폴더에서** 실행한다. `--brand`는 항상 서브커맨드 **앞에** 쓴다.
+
+```powershell
+cd crawler
+```
+
+## 파일
+
+| 경로 | 내용 |
+|---|---|
+| `spec_crawler.py` | 본체. 브랜드 설정(`BRANDS`), 스펙 파서, 항목명 통일, 단위 변환, `discover`/`refine`/`crawl`/`parse-html`/`extract-links` 명령 |
+| `parse_saved.py` | 브라우저로 저장한 페이지를 일괄 파싱 (빈 페이지·'제품 없음'·중복 건너뜀) |
+| `collectors/yamaha_crawl.py` | Yamaha: 시리즈별 `specs.html` 한 표에 여러 모델 |
+| `collectors/boutique_crawl.py` | James Tyler, Don Grosh, Chapman: 본문 글 형식 스펙 |
+| `builders/build_generic.py` | csv → 엑셀 (Taylor, Yamaha, 부티크, Charvel, Jackson, Schecter 등) |
+| `builders/build_fender.py`, `build_gibson.py`, `build_suhr.py` | 브랜드 전용 엑셀 빌더 |
+| `tools/open_batch.py` | URL 목록을 브라우저 탭으로 열고 저장을 돕는 도구 (봇 차단 사이트용) |
+| `tools/check_missing.py` | URL 목록과 저장한 파일을 대조 (누락·중복·잘린 파일) |
+| `urls/urls_<brand>.txt` | 수집 대상 URL 목록 |
+
+자동 생성되고 저장소에 올라가지 않는 폴더: `data/`, `raw_html/`(크롤링 캐시), `saved_html/`(브라우저 저장본), `browser_raw/`.
 
 ## 지키는 규칙
 
-- robots.txt에서 막힌 경로는 요청하지 않음
-- 요청 사이 6~9초 대기, 한 번 실행에 최대 50페이지 (`--max-pages`로 조절)
-- 봇 차단 페이지(Cloudflare 챌린지)나 429 응답을 받으면 **우회하지 않고 즉시 멈춤**
-- 설명글·이미지·가격·리뷰는 저장하지 않음
-- `raw_html/`과 `data/`는 비공개로 두기 (`.gitignore`에 포함)
-- 두 회사 약관 모두 **개인·비상업 용도만** 허용 → 데이터셋 공개 배포·수익화 금지
+- robots.txt에서 막힌 경로는 요청하지 않고, `Crawl-delay`가 있으면 그 이상 쉰다 (기본 6~9초).
+- 봇 차단 페이지(Cloudflare 챌린지)나 429를 받으면 **우회하지 않고 멈춘다.**
+- 스펙 항목만 저장한다. 설명글·이미지·가격·리뷰는 저장하지 않는다.
 
-## 설치 (Windows)
+## 1. 크롤링이 되는 사이트
 
 ```powershell
-cd C:\Users\siwon\Documents\Project\guitar_llm\crawler
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
+python spec_crawler.py --brand suhr discover          # sitemap → urls/urls_suhr.txt
+python spec_crawler.py --brand suhr crawl --max-pages 100
+python collectors/yamaha_crawl.py
+python collectors/boutique_crawl.py tyler             # tyler | grosh | chapman
 ```
 
-## 실행 순서
+- 이미 수집한 URL은 건너뛰어서 여러 번 나눠 실행해도 된다.
+- 받은 HTML은 `raw_html/<brand>/`에 캐시돼서, 파서를 고친 뒤 다시 돌려도 사이트에 재요청하지 않는다.
+- `refine`: `spec_crawler.py`의 제외 단어를 고친 뒤 sitemap을 다시 받지 않고 `urls_<brand>_all.txt`에서 목록만 다시 만든다.
 
-`--brand`는 항상 서브커맨드 **앞에** 써.
-
-### 1) URL 목록 만들기
+## 2. 봇 차단 사이트: 브라우저로 저장해서 파싱
 
 ```powershell
-python spec_crawler.py --brand gibson discover
-python spec_crawler.py --brand fender discover
+python tools/open_batch.py --brand jackson            # 탭을 10개씩 열어줌 → Ctrl+S "웹페이지, 단일 파일"(.mhtml)
+python tools/open_batch.py --brand jackson --status   # 진행 상황
+python tools/check_missing.py --brand jackson         # 누락·중복 확인
+python tools/open_batch.py --brand jackson --to-html  # .mhtml → .html
+python parse_saved.py jackson                          # → data/specs_jackson.csv
 ```
 
-sitemap에서 기타 제품 URL을 골라 두 파일로 저장해.
+`saved_html/<brand>/`에 브랜드별로 나눠 저장한다. 사람이 직접 연 페이지를 저장하는 거라 차단을 우회하는 게 아니다.
 
-- `urls_<brand>_all.txt`: 기타로 보이는 전체 목록 (보관용)
-- `urls_<brand>.txt`: 실제로 수집할 목록. 다른 브랜드(Epiphone 등), 굿즈, 왼손잡이 모델, 색상만 다른 중복을 뺀 것
-
-막히면 브라우저에서 제품 페이지 주소를 그 파일에 한 줄씩 직접 붙여넣어도 돼.
-
-#### 목록만 다시 정리하기 (사이트 요청 없음)
-
-```powershell
-python spec_crawler.py --brand gibson refine
-```
-
-`spec_crawler.py`의 제외 단어 목록(`url_exclude`, `other_brands`)을 고친 뒤 이걸 실행하면,
-sitemap을 다시 받지 않고 `urls_<brand>_all.txt`에서 수집 목록을 새로 만들어.
-
-Gibson은 수집 순서를 **일반 라인업 → 커스텀숍 → 빈티지 실물(Certified Vintage) → MOD 컬렉션**으로 정렬해둬서,
-`--max-pages`로 나눠 돌리면 중요한 모델부터 쌓여.
-
-### 2) 스펙 수집
-
-```powershell
-python spec_crawler.py --brand gibson crawl --max-pages 20
-```
-
-- 이미 수집한 URL은 건너뛰니까 여러 번 나눠 실행해도 돼
-- 받은 HTML은 `raw_html/<brand>/`에 캐시돼서, 파서를 고친 뒤 다시 돌려도 사이트에 재요청하지 않아
-- 결과: `data/specs_<brand>.csv`
-
-### 3) 차단됐을 때: 직접 저장한 HTML 파싱
-
-1. 브라우저로 제품 페이지를 열고 `Ctrl+S` → 형식 **"웹페이지, HTML만"** 으로 `saved_html/` 폴더에 저장
-2. 실행:
-
-```powershell
-python spec_crawler.py --brand fender parse-html saved_html
-```
-
-사람이 직접 연 페이지를 저장하는 거라 차단을 우회하는 게 아니야.
-브랜드가 섞이지 않게 `saved_html\prs`처럼 브랜드별 폴더로 나눠줘.
-
-### 4) sitemap이 막혔을 때: 목록 페이지에서 URL 뽑기
-
-시리즈별 모델 목록 페이지(예: PRS의 Core, SE Series)를 브라우저로 저장한 뒤:
+시리즈 목록 페이지를 저장해 뒀다면, 거기서 제품 링크를 모아 URL 목록에 더할 수 있다.
 
 ```powershell
 python spec_crawler.py --brand prs extract-links saved_html\prs_lists
 ```
 
-페이지 안의 제품 링크를 모아 `urls_<brand>.txt`에 추가해 (기존 목록과 합치고 중복 제거).
-모델 페이지를 저장한 폴더에 돌려도 "이전 연식 보기" 같은 링크가 같이 모여.
+## 3. 엑셀 만들기
 
-## 브랜드별 상태
+```powershell
+python builders/build_generic.py taylor ..\exports    # 출력 폴더는 crawler\ 기준 경로
+python builders/build_suhr.py ..\exports
+```
 
-| 브랜드 | 사이트 접근 | 파서 검증 |
-|---|---|---|
-| Gibson | 제품 페이지 정상 접근 | 실제 페이지(Les Paul Standard 50s)로 검증 완료 — 33개 항목 |
-| Fender | Cloudflare 봇 차단 (서버에서 막힘) | 실제 페이지로 **미검증** |
-| PRS | Cloudflare 봇 차단 (서버에서 막힘, 집 PC는 미확인) | 공개된 스펙 표 형식으로 맞춤, 실제 HTML로는 **미검증** |
+## 브랜드별 메모
 
-## PRS 참고
-
-- robots.txt는 `/prs-optout/`만 막고 전부 허용. 이용약관 페이지는 찾지 못했어
-- 모델 번호가 없어서 URL의 slug(`custom_24_2022`)를 모델 ID로 써
-- `custom_24_2022`처럼 연식이 붙은 페이지는 그 연식의 이전 사양이야. `model_year` 항목에 연식이 들어가고, 현행 페이지는 `current`
-- 색상은 한 페이지 안에 다 있어서 색상 중복 문제가 없어
-
-- Gibson은 페이지의 스펙 영역(`specifications-content`)만 읽어서 가격·리뷰가 섞이지 않아
-- Fender는 처음 실행할 때 로그에 `⚠ 스펙이 거의 없음`이 뜨면, 그 페이지 HTML을 저장해서 보내줘. 파서를 맞춰줄게
-
-## Gibson 참고
-
-- 한 모델이 색상별로 별도 제품 페이지라, `refine`이 URL 끝의 색상 단어를 떼고 모델당 1개만 남겨.
-  색상 이름이 모델 단어(숫자, standard, classic 등)와 겹치면 안 합쳐지는 경우가 있어서 완벽하진 않아
-- Certified Vintage는 한 대씩 다른 실물 빈티지라 합치지 않아
-- robots.txt 상단 안내문에 "자동 스크래핑 불허" 문구가 결제(checkout) 맥락으로 들어 있어.
-  규칙상 제품 페이지는 허용이지만, 해석이 애매하니 **적은 양을 천천히** 받는 걸 지켜줘
-
-## 파일 구성
-
-| 파일 | 내용 |
-|---|---|
-| `spec_crawler.py` | 수집기 본체 |
-| `urls_gibson.txt`, `urls_fender.txt` | 수집할 제품 URL 목록 (예시 포함) |
-| `requirements.txt` | 필요한 패키지 |
-| `raw_html/` | 받은 HTML 캐시 (자동 생성, 공개 금지) |
-| `data/specs_<brand>.csv` | 결과 (자동 생성) |
+- **Gibson**: 한 모델이 색상별로 별도 페이지라 `refine`이 URL 끝 색상 단어를 떼서 모델당 1개만 남긴다. Certified Vintage는 실물마다 달라서 합치지 않는다.
+- **Fender**: Squier 제품도 같은 사이트에서 팔아서, `products.json`의 vendor로 하위 브랜드를 나눈다. Mod Shop 커스터마이저 페이지는 스펙 표가 없어 제외.
+- **PRS**: 모델 번호가 없어 URL slug(`custom_24_2022`)를 모델 ID로 쓴다. 연식이 붙은 페이지는 그 연식 사양.
+- **Suhr**: 한 항목에 "A or B" 선택지가 있으면 `option=Y`. 넥 셰이프 표기에서 1·12프렛 두께를 따로 뽑는다.
+- **Yamaha**: 표 HTML이 행 안에 행이 들어간 형태라 바로 아래 셀만 읽는다. FG 시리즈는 하위 시리즈로 한 번 더 들어간다.
+- **Epiphone, Gretsch**: 사용자 크롬에서 저장하면 스펙 영역이 빈 채로 저장돼서, 앱 내장 브라우저로 스펙 영역만 다시 모았다 (`browser_raw/`).

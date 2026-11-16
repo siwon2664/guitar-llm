@@ -8,6 +8,11 @@ robots.txt: Crawl-delay 10초 → PoliteSession이 자동으로 10초 이상 쉼
 
 사용:  python yamaha_crawl.py            (raw_html/yamaha 캐시 사용, data/specs_yamaha.csv 생성)
 """
+# 이 파일은 crawler/collectors/ 안에 있음 → crawler/ 를 import 경로에 넣고, 상대 경로(data/, saved_html/ …)는 crawler/ 기준으로 맞춤
+import os as _os, sys as _sys
+from pathlib import Path as _Path
+CRAWLER_DIR = _Path(__file__).resolve().parents[1]
+_sys.path.insert(0, str(CRAWLER_DIR))
 import csv
 import datetime as dt
 import hashlib

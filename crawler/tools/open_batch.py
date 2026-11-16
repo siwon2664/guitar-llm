@@ -6,7 +6,7 @@
   ("웹페이지, HTML만"으로 저장한 .html 도 그대로 인식함)
 - 자동 모드(--auto): 탭 하나 열고 → 로딩 대기 → Ctrl+S → Enter → 저장 확인 → Ctrl+W 를 반복
 - 이미 저장한 페이지(HTML 안의 canonical 주소로 판단)는 건너뛴다
-- 끝나면: python open_batch.py --brand <brand> --to-html   (.mhtml 안의 HTML을 .html로 뽑음)
+- 끝나면: python tools/open_batch.py --brand <brand> --to-html   (.mhtml 안의 HTML을 .html로 뽑음)
          python spec_crawler.py --brand <brand> parse-html saved_html/<brand>
 
 자동 모드 쓰기 전에 꼭:
@@ -16,16 +16,16 @@
   3) 실행 중엔 키보드/마우스 건드리지 말기. 급하게 멈추려면 마우스를 화면 왼쪽 위 구석으로 → 중단됨
 
 사용:
-  python open_batch.py --brand prs              # 수동, 10개씩
-  python open_batch.py --brand prs --batch 5
-  python open_batch.py --brand prs --auto       # 자동 Ctrl+S / Enter / Ctrl+W
-  python open_batch.py --brand prs --auto --load-wait 8 --save-timeout 20
-  python open_batch.py --brand prs --auto --batch 0   # 끝까지 안 멈추고
-  python open_batch.py --brand charvel,jackson,gretsch --auto --batch 0
+  python tools/open_batch.py --brand prs              # 수동, 10개씩
+  python tools/open_batch.py --brand prs --batch 5
+  python tools/open_batch.py --brand prs --auto       # 자동 Ctrl+S / Enter / Ctrl+W
+  python tools/open_batch.py --brand prs --auto --load-wait 8 --save-timeout 20
+  python tools/open_batch.py --brand prs --auto --batch 0   # 끝까지 안 멈추고
+  python tools/open_batch.py --brand charvel,jackson,gretsch --auto --batch 0
       # 여러 브랜드 한 번에. 크롬 저장 폴더는 saved_html\\_inbox 로 한 번만 맞추면
       # 저장된 파일을 코드가 알아서 saved_html\\<브랜드>\\ 로 옮김
-  python open_batch.py --brand prs --status     # 진행 상황만 보기
-  python open_batch.py --brand prs --to-html    # .mhtml → .html 변환 (파싱 전에)
+  python tools/open_batch.py --brand prs --status     # 진행 상황만 보기
+  python tools/open_batch.py --brand prs --to-html    # .mhtml → .html 변환 (파싱 전에)
 """
 
 import argparse
@@ -37,7 +37,7 @@ import webbrowser
 from pathlib import Path
 from urllib.parse import unquote
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]   # crawler/
 SAVED = ROOT / "saved_html"
 CANON = re.compile(
     r'<link[^>]+rel=["\']canonical["\'][^>]*href=["\']([^"\']+)'
@@ -52,7 +52,7 @@ def norm(u):
 
 
 def load_urls(brand):
-    f = ROOT / f"urls_{brand}.txt"
+    f = ROOT / "urls" / f"urls_{brand}.txt"
     if not f.exists():
         raise SystemExit(f"{f.name}가 없어.")
     return [u.strip() for u in f.read_text(encoding="utf-8").splitlines()
@@ -327,7 +327,7 @@ def main():
 
     if args.status or not todo:
         if not todo:
-            print(f"다 됐어! → python open_batch.py --brand {args.brand} --to-html")
+            print(f"다 됐어! → python tools/open_batch.py --brand {args.brand} --to-html")
         return
 
     if args.auto:
@@ -343,7 +343,7 @@ def main():
     done = saved_urls()
     left = sum(1 for b in brands for u in load_urls(b) if norm(u) not in done)
     print(f"\n남은 것 {left}개. 다음에 같은 명령으로 이어서 하면 돼.")
-    print(f"변환: python open_batch.py --brand {args.brand} --to-html")
+    print(f"변환: python tools/open_batch.py --brand {args.brand} --to-html")
     for b in brands:
         print(f"파싱: python spec_crawler.py --brand {b} parse-html saved_html\\{b}")
 

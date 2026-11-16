@@ -206,7 +206,7 @@ def set_brand(key):
     BRAND = BRANDS[key]
     BASE = BRAND["base"]
     RAW_DIR = ROOT / "raw_html" / key        # 받은 HTML 캐시 (공개 금지)
-    URLS_FILE = ROOT / f"urls_{key}.txt"
+    URLS_FILE = ROOT / "urls" / f"urls_{key}.txt"
     OUT_CSV = DATA_DIR / f"specs_{key}.csv"
 
 
