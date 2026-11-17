@@ -5,13 +5,14 @@
 기타 제조사 **공식 사이트의 스펙만** 모아 정규화하고, 로컬 RAG(검색 증강 생성)로
 "Player II Stratocaster 너트 폭은?", "넥 두께 21mm 이하인 HSS 스트랫" 같은 질문에 **원문 근거와 함께 정확한 숫자로** 답하는 AI를 만든다.
 
-## 현황 (2026-11-15)
+## 현황 (2026-11-17)
 
 | 단계 | 상태 |
 |---|---|
 | 데이터 수집 | ✅ 15개 브랜드 · 2,511개 모델 · 약 8만 행 |
 | 정규화 (항목명 통일, 인치→mm) | ✅ |
-| RAG (임베딩 검색 + SQL + Qwen) | 🔜 다음 단계 — [`rag/`](rag/README.md) |
+| RAG (임베딩 검색 + SQL + Qwen) | ✅ 기본 버전 — [`rag/`](rag/README.md) |
+| 성능 평가 | 🔄 1단계(검색) 완료: Recall@5 99.7%, Hit@1 95.7% — [`docs/evaluation.md`](docs/evaluation.md) |
 
 | 브랜드 | 모델 수 | 수집 방식 |
 |---|---:|---|
@@ -44,7 +45,7 @@
         │  ② 정규화: 항목명 통일(FIELD_ALIASES), 분수 인치 → mm, 이상치 표시
         ▼
  data/specs_<brand>.csv   (long format: 모델 × 항목 1행)
-        │  ③ RAG (다음 단계)
+        │  ③ RAG
         ▼
  모델 단위 문서 ─ BGE-M3 임베딩(의미+키워드 하이브리드 검색)
  SQLite        ─ "너트 폭 43mm 이상" 같은 숫자 조건 조회
@@ -70,6 +71,7 @@ guitar-llm/
 │   ├── brands.md         브랜드별 robots.txt·약관 조사와 수집 방식
 │   ├── sources.md        출처
 │   ├── data_schema.md    CSV 컬럼·항목명·단위 규칙
+│   ├── evaluation.md     성능 평가 기록 (버전별 점수와 분석)
 │   └── decisions.md      설계 결정 기록 (왜 RAG인지, 왜 BGE-M3인지 …)
 ├── crawler/
 │   ├── spec_crawler.py   수집기 본체: 브랜드 설정, 파서, 단위 변환, 크롤링/파싱 명령
@@ -78,7 +80,7 @@ guitar-llm/
 │   ├── builders/         csv → 브랜드별 엑셀(models/specs/about) 생성
 │   ├── tools/            저장 보조(open_batch), 누락 점검(check_missing)
 │   └── urls/             브랜드별 수집 대상 URL 목록
-├── rag/                  (다음 단계) 임베딩·검색·답변
+├── rag/                  임베딩·검색·답변, 평가 (eval_retrieval.py, eval/history.csv)
 └── scripts/
     └── setup_home.ps1    새 PC 세팅 (가상환경 + 패키지 + 데이터 복원)
 ```
@@ -97,7 +99,7 @@ pip install -r requirements.txt
 
 새 Windows PC라면 `scripts\setup_home.ps1` 한 번으로 가상환경, 패키지, 구글 드라이브 백업 데이터 복원까지 끝난다.
 
-수집·파싱·엑셀 생성 명령은 [`crawler/README.md`](crawler/README.md) 참고.
+수집·파싱·엑셀 생성 명령은 [`crawler/README.md`](crawler/README.md), 질문하기와 평가는 [`rag/README.md`](rag/README.md) 참고.
 
 ## 어려웠던 점
 
