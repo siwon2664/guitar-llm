@@ -74,8 +74,8 @@ def build_docs(rows):
 
 
 def build_db(rows, docs):
-    C.DB_FILE.unlink(missing_ok=True)
-    con = sqlite3.connect(C.DB_FILE)
+    con = sqlite3.connect(C.DB_FILE)        # 파일을 지우지 않고 안을 비움 (다른 프로그램이 열고 있어도 됨)
+    con.executescript("DROP VIEW IF EXISTS spec_view; DROP TABLE IF EXISTS specs; DROP TABLE IF EXISTS models;")
     con.execute("""CREATE TABLE models (id INTEGER PRIMARY KEY, brand TEXT, sub_brand TEXT, series TEXT,
                    guitar_type TEXT, model TEXT, model_number TEXT, source_url TEXT)""")
     con.execute("""CREATE TABLE specs (model_id INTEGER, category TEXT, field TEXT, value_raw TEXT,
@@ -94,6 +94,15 @@ def build_db(rows, docs):
     con.executemany("INSERT INTO specs VALUES (?,?,?,?,?,?)",
                     [(ids[(r["source_url"], r["model"])], r.get("category", ""), r["field"], r["value_raw"],
                       *mm(r.get("value_mm") or "")) for r in rows])
+    # 두 값이 한 칸에 든 항목(Schecter neck_thickness 등)을 neck_depth_1st/12th·nut_width로 나눠 덧붙임 (normalize.py)
+    import normalize
+    by = {}
+    for r in rows:
+        by.setdefault(ids[(r["source_url"], r["model"])], {}).setdefault(r["field"], r["value_raw"])
+    derived = normalize.derive(by)
+    con.executemany("INSERT INTO specs VALUES (?,?,?,?,?,?)",
+                    [(mid, "neck", nf, raw, mm, mm) for mid, nf, raw, mm in derived])
+    build_db.derived = len(derived)
     con.execute("CREATE INDEX ix_field ON specs(field, value_mm)")
     con.execute("""CREATE VIEW spec_view AS SELECT m.brand, m.series, m.guitar_type, m.model, s.field,
                    s.value_raw, s.value_mm, s.value_mm_max, m.source_url FROM specs s JOIN models m ON m.id = s.model_id""")
@@ -145,7 +154,7 @@ def main():
     print("   " + ", ".join(f"{b} {n}" for b, n in brands.items()))
 
     build_db(rows, docs)
-    print(f"② SQLite → {C.DB_FILE.relative_to(C.ROOT)}")
+    print(f"② SQLite → {C.DB_FILE.relative_to(C.ROOT)}  (나눠서 덧붙인 수치 {build_db.derived}개: normalize.py)")
 
     if a.no_embed:
         print("③ 임베딩 건너뜀 (--no-embed)")

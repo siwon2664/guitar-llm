@@ -7,6 +7,9 @@ __pycache__/
 data/
 *.xlsx
 *.csv
+# 예외: 직접 만든 용어 사전과 평가 점수표는 올림 (수집 데이터 아님)
+!rag/glossary.csv
+!rag/eval/history*.csv
 *.zip
 
 # 원본 페이지 (브라우저 저장본, 크롤링 캐시, 앱 내장 브라우저 추출본)

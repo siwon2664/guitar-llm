@@ -88,6 +88,19 @@ python eval_retrieval.py --tag v0        # 1단계: 검색 평가 (Qwen 필요 �
 결과: `eval/history.csv`(실행마다 한 줄, 깃허브에 올림), `eval/runs/<시각>_<태그>/failures.csv`(1등 못 한 질문, 엑셀로 열림).
 `config.py`를 바꿔보고 `--tag 이름`을 붙여 다시 돌리면 비교할 수 있다. 질문 세트는 고정이라 같은 문제로 비교된다.
 
+```powershell
+python eval_answer.py --tag v0           # 2단계: 답변 평가 (Ollama 켜고, 50문제에 10분 안팎)
+python eval_answer.py --tag 8b --model qwen3:8b
+```
+
+1단계 질문 중 브랜드별로 골고루 50개를 Qwen까지 돌려서 자동 채점한다.
+
+- 판정: **정답 / 정답+지어낸숫자 / 오답 / 잘못된 거절 / 검색 실패**. 오답과 잘못된 거절은 검색은 맞았는데 Qwen이 틀린 것.
+- **정답 확인**: 정답 값의 숫자·영단어가 답에 있으면 자동 정답. 아니면 Qwen에게 같은 말인지 O/X로 다시 물음(AI 심판, 번역된 답 대비).
+- **지어낸 숫자**: 답에 나온 숫자 중 질문과 검색된 자료 어디에도 없는 것 (직접 한 단위 환산 포함).
+
+결과: `eval/history_answer.csv`, `eval/runs/<시각>_answer_<태그>/answers.csv`(틀린 것부터 정렬, 답변 원문 포함).
+
 ## 다음 할 일
 
 - 질문 30~50개와 정답(스펙 원문 값)으로 평가 세트 만들기 → 검색 정답률, 답변 정확도 측정

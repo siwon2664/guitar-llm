@@ -4,6 +4,8 @@
   python rag/ask.py                                  # 대화형
   python rag/ask.py "Player II Stratocaster 너트 폭은?"
   python rag/ask.py --search-only "얇은 넥 HSS 스트랫"   # Qwen 없이 검색 결과만 (검색 품질 확인용)
+  python rag/ask.py "잭슨 일렉 중 너트 폭 43mm 이상 모두"  # 숫자 조건·최대최소·목록 → SQL 경로 (sql_route.py)
+  python rag/ask.py --no-sql "..."                     # SQL 경로 끄고 검색 경로만
 """
 import argparse
 import json
@@ -21,6 +23,9 @@ import config as C
 SYSTEM_PROMPT = """너는 기타 스펙 도우미야. 아래 [자료]에 있는 제조사 공식 스펙만 근거로 한국어로 답해.
 규칙:
 - 숫자(스케일, 너트 폭, 지판 곡률, 넥 두께 등)는 자료에 적힌 값을 그대로 옮기고, 인치와 mm가 있으면 둘 다 적어.
+- 부품명·모델명·목재·마감·픽업 이름 같은 스펙 값은 자료의 영어 원문 그대로 적어. 한글로 옮기지 마.
+  예) "Dual Humbucking with Neodymium magnets" → 그대로. "듀얼 험버킹" 같은 번역 금지.
+  설명 문장(조사, 서술)만 한국어로 써.
 - 자료에 없는 내용은 추측하지 말고 "수집한 데이터에 없음"이라고 말해.
 - 여러 모델을 비교할 때는 짧은 표로 정리해.
 - 답 끝에 근거로 쓴 모델명과 출처 URL을 적어."""
@@ -33,8 +38,8 @@ class Retriever:
         self.docs = [json.loads(l) for l in C.DOCS_FILE.read_text(encoding="utf-8").splitlines()]
         self.dense = np.load(C.DENSE_FILE)
         self.sparse = json.loads(C.SPARSE_FILE.read_text(encoding="utf-8"))
-        self.names = [norm(d["model"]) for d in self.docs]
         self.doc_brand = [canon_brand(d["brand"], d.get("sub_brand", "")) for d in self.docs]
+        self.names = [name_variants(d) for d in self.docs]          # 모델명 가산용 (전체/브랜드 뗀/색상 뗀)
         from FlagEmbedding import BGEM3FlagModel
         self.model = BGEM3FlagModel(C.EMBED_MODEL, use_fp16=False, devices=C.QUERY_DEVICE)
 
@@ -49,9 +54,15 @@ class Retriever:
         dense = self.dense @ qd                                     # 의미 점수 (정규화돼 있어 코사인 유사도)
         sparse = np.array([sum(w * d.get(t, 0.0) for t, w in qs.items()) for d in self.sparse])  # 키워드 점수
         score = dense + C.SPARSE_WEIGHT * sparse
-        nq = norm(q)
-        bonus = np.array([C.NAME_BONUS * len(n) / 30 if len(n) >= 6 and n in nq else 0.0 for n in self.names])
-        score = score + np.minimum(bonus, C.NAME_BONUS)             # 모델명이 질문에 그대로 있으면 가산
+        # 모델명 가산: 질문에 모델명이 '단어 단위로' 그대로 있으면 가산. 여러 모델이 걸리면 가장 길게 일치한 것만
+        # (짧은 이름 FSX5도 잡고, 'J-45 EC' 질문에서 'J-45 EC Studio'보다 'J-45 EC'를 우대)
+        nq = f" {norm(q)} "
+        hit = np.array([max((len(n) for n in vs if f" {n} " in nq), default=0) for vs in self.names])
+        if hit.max() > 0:
+            hit = np.where(hit == hit.max(), hit, 0)
+        bonus = np.minimum(C.NAME_BONUS * hit / 30, C.NAME_BONUS)
+        bonus = np.where(hit > 0, np.maximum(bonus, C.NAME_BONUS * 0.4), 0.0)   # 짧은 이름도 최소 가산은 받게
+        score = score + bonus
         brands = self.brands_in(q)
         if brands:                                                  # 브랜드를 말했으면 그 브랜드만
             mask = np.array([self.doc_brand[i] in brands for i in range(len(self.docs))])
@@ -59,6 +70,68 @@ class Retriever:
                 score = np.where(mask, score, -1e9)
         idx = np.argsort(-score)[:k]
         return [(self.docs[i], float(score[i]), float(dense[i]), float(sparse[i])) for i in idx], brands
+
+
+def name_variants(d):
+    """모델명 가산에 쓸 이름들: 전체 / 브랜드를 뗀 것 / 색상(쉼표 뒤)을 뗀 것. 3글자 미만은 뺌 ('SG' 같은 건 너무 흔함)"""
+    full = d["model"]
+    no_color = full.split(",")[0]
+    out = set()
+    for n in (full, no_color):
+        out.add(norm(n))
+        for b in {d["brand"], d.get("sub_brand", "")} - {""}:      # 'Epiphone Casino' → 'Casino'
+            out.add(norm(re.sub(rf"^\s*{re.escape(b)}\s+", "", n, flags=re.I)))
+    return [n for n in out if len(n.replace(" ", "")) >= 3]
+
+
+# ---------- 비교 질문: 모델마다 따로 검색 ----------
+# 'A와 B 중에서 …' 를 한 번에 검색하면 한쪽 모델 문서가 상위 5개를 다 차지할 수 있다 (v2: FSX5 누락).
+COMPARE_SPLIT = re.compile(r"(?<=[0-9A-Za-z)'\".])\s*(?:와|과|이랑|랑|하고)\s+|\s+(?:vs\.?|VS|대)\s+")
+
+
+def split_compare(q):
+    """'Yamaha LL6M ARE와 Yamaha FSX5 중에서 스케일이 더 긴 모델은?' → ['Yamaha LL6M ARE', 'Yamaha FSX5']
+    비교 질문이 아니면 None"""
+    if not re.search(r"중에서|중에|중\s|비교|차이|vs|VS|더\s", q):
+        return None
+    parts = COMPARE_SPLIT.split(q, maxsplit=1)
+    if len(parts) != 2:
+        return None
+    a, rest = parts[0].strip(), parts[1].strip()
+    # B는 앞에서부터 영문·숫자 단어나 브랜드 한글 표기만 이어받고, 한국어 서술이 나오면 멈춤
+    hangul_brands = {al for als in C.BRAND_ALIASES.values() for al in als if re.search(r"[가-힣]", al)}
+    b = []
+    for tok in rest.split():
+        core = re.sub(r"(의|은|는|이|가|을|를|중에서|중에|중)$", "", tok)
+        if re.search(r"[가-힣]", core) and core not in hangul_brands:
+            break
+        b.append(core)
+        if core != tok:                                            # 'FSX5의'처럼 조사가 붙어 있었으면 여기서 끝
+            break
+    b = " ".join(b).strip()
+    if not a or not b:
+        return None
+    if len(b.split()) == 1 and len(a.split()) >= 2:                # 'Les Paul Standard 50s vs 60s' → 앞 이름 이어받기
+        b = " ".join(a.split()[:-1] + [b])
+    return [a, b]
+
+
+def search_compare(ret, q, per=3):
+    """모델마다 따로 검색해서 상위 per개씩 번갈아 합침. B에 브랜드가 없으면 A의 브랜드를 붙여 검색"""
+    parts = split_compare(q)
+    if not parts:
+        return None
+    a, b = parts
+    if not ret.brands_in(b) and ret.brands_in(a):
+        b = " ".join(sorted(ret.brands_in(a))) + " " + b
+    lists = [ret.search(p, k=per)[0] for p in (a, b)]
+    merged, seen = [], set()
+    for row in (x for pair in zip(*lists) for x in pair):
+        key = (row[0]["source_url"], row[0]["model"])
+        if key not in seen:
+            seen.add(key)
+            merged.append(row)
+    return merged
 
 
 def canon_brand(brand, sub=""):
@@ -73,6 +146,37 @@ def canon_brand(brand, sub=""):
 def norm(s):
     s = re.sub(r"[®™]", "", s.lower())
     return re.sub(r"[^0-9a-z가-힣]+", " ", s).strip()
+
+
+def llm(system, user, temperature=0.1):
+    """Ollama에 system + user 한 번 묻고 답 텍스트를 돌려줌 (SQL 경로도 같이 씀)"""
+    body = {
+        "model": C.LLM_MODEL,
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        "stream": False,
+        "think": False,
+        "options": {"temperature": temperature, "num_ctx": C.NUM_CTX},
+    }
+    try:
+        r = requests.post(f"{C.OLLAMA_HOST}/api/chat", json=body, timeout=600)
+    except requests.ConnectionError:
+        sys.exit("Ollama에 연결이 안 돼요. Ollama 앱을 켜거나  ollama serve  를 실행해주세요.")
+    if r.status_code == 404:
+        sys.exit(f"Ollama에 {C.LLM_MODEL} 모델이 없어요.  ollama pull {C.LLM_MODEL}  를 먼저 실행해주세요.")
+    r.raise_for_status()
+    return r.json()["message"]["content"]
+
+
+def answer(ret, q, use_sql=True):
+    """질문 하나에 답하기. 숫자 조건·최대최소·목록이면 SQL 경로, 아니면(또는 SQL 실패 시) 검색 경로.
+    (답변, 경로) — 경로는 'sql' 또는 'rag'. eval_hard.py가 이 함수를 쓴다."""
+    import sql_route
+    if use_sql and sql_route.needs_sql(q):
+        got = sql_route.answer_sql(q, llm)
+        if got:
+            return got[0], "sql"
+    hits = search_compare(ret, q) or ret.search(q)[0]
+    return ask_llm(q, hits), "rag"
 
 
 def ask_llm(question, hits):
@@ -102,9 +206,24 @@ def show_hits(hits, brands):
         print(f"  {i}. [{s:.3f} = 의미 {ds:.3f} + 키워드 {ss:.3f}] {d['brand']} {d['model']}  ({d['n_fields']}개 항목)")
 
 
-def run(ret, q, search_only):
+def run(ret, q, search_only, use_sql=True):
+    import sql_route
+    if use_sql and not search_only and sql_route.needs_sql(q):
+        t = time.time()
+        print(f"\n숫자 조건·목록 질문 → SQL 경로 ({C.LLM_MODEL})")
+        got = sql_route.answer_sql(q, llm)
+        if got:
+            ans, sql = got
+            print(f"  SQL: {sql}")
+            print("\n" + ans)
+            print(f"\n({time.time() - t:.1f}초)")
+            return
     t = time.time()
     hits, brands = ret.search(q)
+    cmp_hits = search_compare(ret, q)
+    if cmp_hits:
+        print(f"  (비교 질문 → 모델별로 따로 검색: {' / '.join(split_compare(q))})")
+        hits = cmp_hits
     print(f"\n검색 ({time.time() - t:.1f}초)")
     show_hits(hits, brands)
     if search_only:
@@ -119,11 +238,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("question", nargs="*")
     ap.add_argument("--search-only", action="store_true", help="Qwen 없이 검색 결과만")
+    ap.add_argument("--no-sql", action="store_true", help="SQL 경로 끄기 (예전처럼 검색 경로만)")
     a = ap.parse_args()
     print("검색 모델 불러오는 중…")
     ret = Retriever()
     if a.question:
-        run(ret, " ".join(a.question), a.search_only)
+        run(ret, " ".join(a.question), a.search_only, not a.no_sql)
         return
     print("질문을 입력하세요 (끝내려면 빈 줄 엔터)")
     while True:
@@ -133,7 +253,7 @@ def main():
             break
         if not q:
             break
-        run(ret, q, a.search_only)
+        run(ret, q, a.search_only, not a.no_sql)
 
 
 if __name__ == "__main__":
