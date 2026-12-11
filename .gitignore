@@ -9,6 +9,7 @@ data/
 *.csv
 # 예외: 직접 만든 용어 사전과 평가 점수표는 올림 (수집 데이터 아님)
 !rag/glossary.csv
+!rag/model_words.csv
 !rag/eval/history*.csv
 *.zip
 

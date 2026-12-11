@@ -26,7 +26,7 @@ SYSTEM_PROMPT = """너는 기타 스펙 도우미야. 아래 [자료]에 있는 
 - 부품명·모델명·목재·마감·픽업 이름 같은 스펙 값은 자료의 영어 원문 그대로 적어. 한글로 옮기지 마.
   예) "Dual Humbucking with Neodymium magnets" → 그대로. "듀얼 험버킹" 같은 번역 금지.
   설명 문장(조사, 서술)만 한국어로 써.
-- 자료에 없는 내용은 추측하지 말고 "수집한 데이터에 없음"이라고 말해.
+- 자료에 없는 내용은 추측하지 말고 "수집한 데이터에 없음"이라고 말해. "~라서 다를 수 있다" 같은 추측도 덧붙이지 마.
 - 여러 모델을 비교할 때는 짧은 표로 정리해.
 - 답 끝에 근거로 쓴 모델명과 출처 URL을 적어."""
 
@@ -92,7 +92,7 @@ COMPARE_SPLIT = re.compile(r"(?<=[0-9A-Za-z)'\".])\s*(?:와|과|이랑|랑|하�
 def split_compare(q):
     """'Yamaha LL6M ARE와 Yamaha FSX5 중에서 스케일이 더 긴 모델은?' → ['Yamaha LL6M ARE', 'Yamaha FSX5']
     비교 질문이 아니면 None"""
-    if not re.search(r"중에서|중에|중\s|비교|차이|vs|VS|더\s", q):
+    if not re.search(r"중에서|중에|중\s|비교|차이|vs|VS|더\s|같아|같나|같은지|같음|다른지|다르", q):
         return None
     parts = COMPARE_SPLIT.split(q, maxsplit=1)
     if len(parts) != 2:
@@ -116,15 +116,26 @@ def split_compare(q):
     return [a, b]
 
 
-def search_compare(ret, q, per=3):
-    """모델마다 따로 검색해서 상위 per개씩 번갈아 합침. B에 브랜드가 없으면 A의 브랜드를 붙여 검색"""
+def compare_parts(ret, q):
+    """비교 질문의 두 모델 이름 (B가 생략한 앞이름·브랜드를 채운 것). 비교 질문이 아니면 None"""
     parts = split_compare(q)
     if not parts:
         return None
     a, b = parts
+    b = inherit_name(ret, a, b)
     if not ret.brands_in(b) and ret.brands_in(a):
         b = " ".join(sorted(ret.brands_in(a))) + " " + b
-    lists = [ret.search(p, k=per)[0] for p in (a, b)]
+    return a, b
+
+
+def search_compare(ret, q, per=3, tops=None):
+    """모델마다 따로 검색해서 상위 per개씩 번갈아 합침. tops에 리스트를 주면 모델별 1등 문서를 담아 줌"""
+    parts = compare_parts(ret, q)
+    if not parts:
+        return None
+    lists = [ret.search(p, k=per)[0] for p in parts]
+    if tops is not None:
+        tops.extend(l[0][0] for l in lists if l)
     merged, seen = [], set()
     for row in (x for pair in zip(*lists) for x in pair):
         key = (row[0]["source_url"], row[0]["model"])
@@ -132,6 +143,26 @@ def search_compare(ret, q, per=3):
             seen.add(key)
             merged.append(row)
     return merged
+
+
+def inherit_name(ret, a, b):
+    """'Nick Johnston Traditional과 USA Signature' 처럼 B가 A의 이름 앞부분을 생략했으면 이어붙인다.
+    B, A앞1단어+B, A앞2단어+B … 를 각각 검색해서, 1등 모델명에 자기 단어가 가장 많이 들어간 후보를 고른다."""
+    at, bt = a.split(), b.split()
+    if len(at) < 2 or set(map(str.lower, at)) & set(map(str.lower, bt)):
+        return b
+    best, best_score = b, -1.0
+    for i in range(0, len(at)):
+        cand = " ".join(at[:i] + bt)
+        hits, _ = ret.search(cand, k=1)
+        if not hits:
+            continue
+        name = f" {norm(hits[0][0]['model'])} "
+        words = norm(cand).split()
+        score = sum(f" {w} " in name for w in words) / len(words) + 0.01 * i   # 같으면 더 많이 이어받은 쪽
+        if score > best_score:
+            best, best_score = cand, score
+    return best
 
 
 def canon_brand(brand, sub=""):
@@ -170,21 +201,40 @@ def llm(system, user, temperature=0.1):
 def answer(ret, q, use_sql=True):
     """질문 하나에 답하기. 숫자 조건·최대최소·목록이면 SQL 경로, 아니면(또는 SQL 실패 시) 검색 경로.
     (답변, 경로) — 경로는 'sql' 또는 'rag'. eval_hard.py가 이 함수를 쓴다."""
+    import route
     import sql_route
-    if use_sql and sql_route.needs_sql(q):
-        got = sql_route.answer_sql(q, llm)
+    import terms
+    qx, found = terms.expand(q)                     # 은어·한글 모델명 → 영문 ('스트랫' → Stratocaster)
+    kind, info = route.classify(q, qx, terms.protected_terms(q))
+    if kind == "out":                               # 연주감·음색·관리·수리·가격 → 범위 밖 안내 (코드가 씀)
+        return route.answer_out(info), "out"
+    if kind == "clarify":                           # 후보가 너무 많음 → 범위를 보여주고 되물음 (코드가 씀)
+        return route.answer_clarify(info), "clarify"
+    if kind == "nodata":                            # 연식별 스펙처럼 데이터에 원래 없는 것 (코드가 씀)
+        return route.answer_nodata(info), "nodata"
+    note = terms.note(found)
+    if kind == "mixed":                             # 스펙 + 범위 밖 → 스펙만 답하고 선 긋기
+        note = " / ".join(x for x in [note, route.MIXED_NOTE.format(topics="·".join(info["topics"]))] if x)
+    if use_sql and sql_route.needs_sql(qx):
+        got = sql_route.answer_sql(qx, llm)
         if got:
             return got[0], "sql"
-    hits = search_compare(ret, q) or ret.search(q)[0]
-    return ask_llm(q, hits), "rag"
+    tops = []
+    hits = search_compare(ret, qx, tops=tops)
+    if hits and len(tops) == 2:                     # 숫자 항목 비교는 코드가 결론을 씀 (v8: Qwen이 결론을 뒤집음)
+        got = route.answer_compare(qx, tops, info.get("topics") if kind == "mixed" else None)
+        if got:
+            return got, "compare"
+    hits = hits or ret.search(qx)[0]
+    return ask_llm(q, hits, note), "rag"
 
 
-def ask_llm(question, hits):
+def ask_llm(question, hits, note=""):
     context = "\n\n".join(f"[자료 {i + 1}] 출처: {d['source_url']}\n{d['text']}" for i, (d, *_) in enumerate(hits))
     body = {
         "model": C.LLM_MODEL,
         "messages": [{"role": "system", "content": SYSTEM_PROMPT},
-                     {"role": "user", "content": f"[자료]\n{context}\n\n[질문]\n{question}"}],
+                     {"role": "user", "content": f"[자료]\n{context}\n\n[질문]\n{question}" + (f"\n({note})" if note else "")}],
         "stream": False,
         "think": False,                       # Qwen3의 생각 모드 끔 (빠르게 답하게)
         "options": {"temperature": 0.1, "num_ctx": C.NUM_CTX},
@@ -208,6 +258,18 @@ def show_hits(hits, brands):
 
 def run(ret, q, search_only, use_sql=True):
     import sql_route
+    import terms
+    import route
+    q_orig = q
+    q, found = terms.expand(q)
+    if found:
+        print(f"  ({terms.note(found)} → 검색: {q})")
+    kind, info = route.classify(q_orig, q, terms.protected_terms(q_orig))
+    if kind in ("out", "clarify", "nodata") and not search_only:
+        print(f"\n[{ {'out': '범위 밖', 'clarify': '되묻기', 'nodata': '데이터 없음'}[kind] }]\n")
+        print({"out": route.answer_out, "clarify": route.answer_clarify, "nodata": route.answer_nodata}[kind](info))
+        return
+    extra = route.MIXED_NOTE.format(topics="·".join(info["topics"])) if kind == "mixed" else ""
     if use_sql and not search_only and sql_route.needs_sql(q):
         t = time.time()
         print(f"\n숫자 조건·목록 질문 → SQL 경로 ({C.LLM_MODEL})")
@@ -230,7 +292,7 @@ def run(ret, q, search_only, use_sql=True):
         return
     t = time.time()
     print(f"\n{C.LLM_MODEL} 답변 생성 중…")
-    print("\n" + ask_llm(q, hits))
+    print("\n" + ask_llm(q_orig, hits, " / ".join(x for x in [terms.note(found), extra] if x)))
     print(f"\n({time.time() - t:.1f}초)")
 
 

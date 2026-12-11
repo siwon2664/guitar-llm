@@ -49,12 +49,25 @@ def label(field):
     return field.replace("_", " ").capitalize()
 
 
+def infer_type(meta):
+    """종류(guitar_type)가 빈 브랜드 보정. Fender·PRS 수집 파일에 이 칸이 비어 있어서 "펜더 일렉 중 ~" 같은
+    SQL 조건에서 통째로 빠지는 버그가 있었다 (3-B 평가 중 발견). 지금 수집분은 둘 다 일렉 기타뿐이다."""
+    text = " ".join([meta.get("model", ""), meta.get("series", ""), meta.get("source_url", "")]).lower()
+    if "bass" in text:
+        return "Bass"
+    if "acoustic" in text:
+        return "Acoustic"
+    return "Electric"
+
+
 def build_docs(rows):
     """(출처 URL, 모델명)이 같은 행들을 문서 하나로. Yamaha처럼 한 URL에 여러 모델이 있어도 안 섞인다."""
     models = OrderedDict()
     for r in rows:
         key = (r["source_url"], r["model"])
         m = models.setdefault(key, {"meta": {c: (r.get(c) or "") for c in META_COLS}, "specs": OrderedDict()})
+        if not m["meta"]["guitar_type"]:
+            m["meta"]["guitar_type"] = infer_type(m["meta"])
         m["specs"].setdefault(r["field"], (r["value_raw"], r.get("value_mm") or ""))
     docs = []
     for i, ((url, _), m) in enumerate(models.items()):

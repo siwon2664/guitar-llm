@@ -20,7 +20,7 @@ MAX_ROWS = 60
 LAST_SQL = ""          # 마지막으로 실행한 SQL (평가 기록용)
 
 # ---------- 경로 고르기 ----------
-SUPERLATIVE = re.compile(r"가장|제일|최대|최소|최고|최저|젤\s")
+SUPERLATIVE = re.compile(r"가장|제일|최대|최소|최고|최저|젤(?!리)")
 THRESHOLD = re.compile(r"\d+(?:\.\d+)?\s*(?:mm|cm|인치|in|\"|”|″|프렛|현)?\s*(?:이상|이하|초과|미만|넘는|넘어|보다\s*(?:큰|작은|넓은|좁은|긴|짧은|두꺼운|얇은|많은|적은))")
 LISTING = re.compile(r"모두|전부|목록|리스트|몇\s*개|몇\s*종|어떤\s*모델들|모델들")
 
@@ -30,11 +30,14 @@ LISTING = re.compile(r"모두|전부|목록|리스트|몇\s*개|몇\s*종|어떤
 # 브랜드·종류·항목·방향만 규칙으로 뽑아 템플릿에 넣는 게 더 안전하다. 규칙으로 못 뽑으면 예전처럼 Qwen이 쓴다.
 FIELD_WORDS = [                                  # 위에서부터 확인 (12프렛을 1프렛보다 먼저)
     ("neck_depth_12th", r"12\s*프렛[^?]*두께"),
-    ("neck_depth_1st", r"넥\s*두께|1\s*프렛[^?]*두께"),
+    ("neck_depth_1st", r"넥\s*두께|1\s*프렛[^?]*두께|넥[^?]{0,8}?(?:두꺼|두껍|얇)"),   # '넥 젤 두꺼운'처럼 '두께' 없이도
     ("nut_width", r"너트"),
     ("scale_length", r"스케일"),
     ("fingerboard_radius", r"곡률|라디우스|래디어스|R\s*값|반지름"),
 ]
+# 동점 여유: 25.5" = 647.7mm / 648mm 같은 표기 차이(0.3mm)는 같은 값으로 보되, 넥 두께 21.0 vs 21.5mm처럼
+# 실제로 다른 값은 가르도록 0.35mm. (v5 평가: 0.5mm로 두면 21.0mm 모델까지 '가장 두꺼운'에 섞임)
+TIE_MM = 0.35
 FIELD_LABEL = {"neck_depth_12th": "12프렛 넥 두께", "neck_depth_1st": "1프렛 넥 두께", "nut_width": "너트 폭",
                "scale_length": "스케일", "fingerboard_radius": "지판 곡률"}
 MAX_WORDS = r"두꺼|두껍|넓|긴|길|크|큰|많|평평|높"
@@ -95,7 +98,7 @@ def extreme_sql(q, db):
     w = " AND ".join(where)
     agg, op, sign, order = ("MAX", ">=", "-", " DESC") if d == "max" else ("MIN", "<=", "+", "")
     return (f"SELECT brand, model, value_raw, value_mm, source_url FROM spec_view WHERE {w} AND value_mm {op} "
-            f"(SELECT {agg}(value_mm) FROM spec_view WHERE {w}) {sign} 0.5 ORDER BY value_mm{order}, model LIMIT {MAX_ROWS}")
+            f"(SELECT {agg}(value_mm) FROM spec_view WHERE {w}) {sign} {TIE_MM} ORDER BY value_mm{order}, model LIMIT {MAX_ROWS}")
 
 
 def wrong_direction(q, sql):
@@ -107,8 +110,37 @@ def wrong_direction(q, sql):
     return (d == "max" and has_min and not has_max) or (d == "min" and has_max and not has_min)
 
 
+# '잭슨 지판 R값 20인치 모델', 'PRS 24.6인치짜리 뭐있음' — 이상·이하 없이 값이 같은 모델을 찾는 질문
+EQUALS = re.compile(r"(\d+(?:\.\d+)?)\s*(mm|밀리|인치|in|\"|”|″)(?!\s*(?:이상|이하|초과|미만|넘|보다))")
+LIST_CUE = re.compile(r"모델|뭐\s*있|뭐뭐|어떤|짜리|있어|있나|있음|찾아")
+
+
+def equals_sql(q, db):
+    """'○○ 중 △△가 N인치(mm)인 모델' → 값이 같은(오차 0.5% 또는 0.6mm 이내) 모델 템플릿 SQL. 못 뽑으면 None"""
+    if THRESHOLD.search(q) or SUPERLATIVE.search(q) or not LIST_CUE.search(q):
+        return None
+    m, fields = EQUALS.search(q), fields_in(q)
+    if not m or len(fields) != 1:
+        return None
+    num, unit = float(m.group(1)), m.group(2)
+    mm = num if unit in ("mm", "밀리") else num * 25.4
+    tol = max(0.6, mm * 0.005)
+    lit = lambda v: "'" + v.replace("'", "''") + "'"
+    where = [f"field = {lit(fields[0])}", f"(ABS(value_mm - {mm:.2f}) <= {tol:.2f} OR ABS(value_mm_max - {mm:.2f}) <= {tol:.2f})"]
+    brands = brands_in(q, db)
+    if brands:
+        where.append(f"brand IN ({', '.join(lit(b) for b in brands)})")
+    types = {t for w, t in TYPE_WORDS.items() if w in q}
+    if len(types) == 1:
+        where.append(f"guitar_type = {lit(types.pop())}")
+    return (f"SELECT brand, model, value_raw, value_mm, source_url FROM spec_view WHERE {' AND '.join(where)} "
+            f"ORDER BY brand, model LIMIT {MAX_ROWS}")
+
+
 def needs_sql(q):
     if SUPERLATIVE.search(q) or THRESHOLD.search(q):
+        return True
+    if EQUALS.search(q) and LIST_CUE.search(q) and fields_in(q):
         return True
     return bool(LISTING.search(q)) and not re.search(r"(와|과)\s.+\s중에", q)   # 'A와 B 중' 비교는 검색 경로
 
@@ -135,15 +167,15 @@ def schema_prompt(db):
 
 규칙
 - SELECT에 brand, model, value_raw, value_mm, source_url 을 꼭 넣고 ORDER BY 를 붙이고 LIMIT {MAX_ROWS} 이하로.
-- '가장/제일' 질문은 동점이 모두 나오게, 표기 차이(25.5" = 647.7mm 또는 648mm)도 같은 값으로 보도록 0.5mm 여유를 둔다:
-  value_mm >= (SELECT MAX(value_mm) FROM spec_view WHERE 같은 조건) - 0.5   (가장 작은 것은 <= MIN + 0.5)
+- '가장/제일' 질문은 동점이 모두 나오게, 표기 차이(25.5" = 647.7mm 또는 648mm)도 같은 값으로 보도록 0.35mm 여유를 둔다:
+  value_mm >= (SELECT MAX(value_mm) FROM spec_view WHERE 같은 조건) - 0.35   (가장 작은 것은 <= MIN + 0.35)
 - 조건이 두 항목 이상이면 source_url로 묶는다: AND source_url IN (SELECT source_url FROM spec_view WHERE field=... AND ...)
 
 예시
 질문: 잭슨 일렉 중에서 너트 폭 43mm 이상인 모델 모두
 SELECT brand, model, value_raw, value_mm, source_url FROM spec_view WHERE brand='Jackson' AND guitar_type='Electric' AND field='nut_width' AND value_mm >= 43 ORDER BY value_mm DESC, model LIMIT 60
 질문: 스케일이 가장 짧은 깁슨 일렉은?
-SELECT brand, model, value_raw, value_mm, source_url FROM spec_view WHERE brand='Gibson' AND guitar_type='Electric' AND field='scale_length' AND value_mm <= (SELECT MIN(value_mm) FROM spec_view WHERE brand='Gibson' AND guitar_type='Electric' AND field='scale_length') + 0.5 ORDER BY value_mm, model LIMIT 60
+SELECT brand, model, value_raw, value_mm, source_url FROM spec_view WHERE brand='Gibson' AND guitar_type='Electric' AND field='scale_length' AND value_mm <= (SELECT MIN(value_mm) FROM spec_view WHERE brand='Gibson' AND guitar_type='Electric' AND field='scale_length') + 0.35 ORDER BY value_mm, model LIMIT 60
 질문: 24프렛이고 스케일 25.5인치인 쉑터 모델
 SELECT brand, model, value_raw, value_mm, source_url FROM spec_view WHERE brand='Schecter' AND field='scale_length' AND value_mm BETWEEN 647 AND 649 AND source_url IN (SELECT source_url FROM spec_view WHERE field='number_of_frets' AND CAST(value_raw AS INTEGER)=24) ORDER BY model LIMIT 60"""
 
@@ -179,9 +211,9 @@ def run_sql(sql):
 def make_sql(q, llm):
     db = sqlite3.connect(f"file:{C.DB_FILE.as_posix()}?mode=ro", uri=True)
     system = schema_prompt(db)
-    tpl = extreme_sql(q, db)
+    tpl = extreme_sql(q, db) or equals_sql(q, db)
     db.close()
-    if tpl:                                          # 최대·최소 질문은 규칙으로 만든 SQL
+    if tpl:                                          # 최대·최소, 같은 값 질문은 규칙으로 만든 SQL
         return tpl, run_sql(tpl)
     sql = clean_sql(llm(system, f"질문: {q}", temperature=0))
     if wrong_direction(q, sql):                      # 방향이 반대면 힌트를 주고 다시 쓰게 함
@@ -209,7 +241,21 @@ ANSWER_PROMPT = """너는 기타 스펙 도우미야. 아래 [조회 결과]는 
 NEED_COLS = ("model", "value_raw")
 
 
-def render(q, cols, rows):
+def count_total(sql):
+    """LIMIT에 걸려 잘렸을 때 전체 행 수와 브랜드별 개수. 실패하면 (None, [])"""
+    inner = re.sub(r"(?is)\s+limit\s+\d+\s*$", "", sql.strip())
+    try:
+        total = run_sql(f"SELECT COUNT(*) FROM ({inner})")[1][0][0]
+        try:
+            by = run_sql(f"SELECT brand, COUNT(*) FROM ({inner}) GROUP BY brand ORDER BY 2 DESC")[1]
+        except Exception:
+            by = []
+        return total, by
+    except Exception:
+        return None, []
+
+
+def render(q, cols, rows, total=None, by_brand=()):
     """SQL 결과 → 답변을 코드로 만든다 (Qwen을 거치지 않음).
     v3 평가에서 Qwen이 4행을 받고도 "조건에 맞는 모델이 없다"고 답한 일이 있었다. 목록·최대최소 답은
     결과 행을 그대로 나열하는 것이라, 코드가 쓰면 SQL 결과와 답이 항상 일치하고 몇 초 빨라진다.
@@ -234,19 +280,27 @@ def render(q, cols, rows):
     if SUPERLATIVE.search(q) and direction(q) and m and len(fields) == 1:
         label = FIELD_LABEL[fields[0]]
         ga = "이" if (ord(label[-1]) - 0xAC00) % 28 else "가"
-        head = f"{label}{ga} 가장 {m.group(1)} 모델이에요"
-        head += f" (0.5mm 이내 동점 포함 {len(groups)}개):" if len(groups) > 1 else ":"
+        adj = re.sub(r"(?:거|것|게|애|놈)$", "", m.group(1)) or m.group(1)        # '얇은거' → '얇은'
+        head = f"{label}{ga} 가장 {adj} 모델이에요"
+        if total and total > len(rows):
+            head += f" (동점 총 {total}개, 앞의 {len(rows)}개만 표시):"
+        else:
+            head += f" (동점 {len(groups)}개):" if len(groups) > 1 else ":"
+    elif total and total > len(rows):
+        head = f"조건에 맞는 모델이 총 {total}개(색상·버전 포함)예요. 많아서 앞의 {len(rows)}개만 보여줄게요:"
     else:
         head = f"조건에 맞는 모델은 {len(groups)}개예요" + (" (색상만 다른 모델은 한 줄로 묶음):" if len(groups) < len(rows) else ":")
     lines = [head, ""]
+    if total and total > len(rows) and len(by_brand) > 1:
+        lines += ["브랜드별: " + ", ".join(f"{b} {n}" for b, n in by_brand), ""]
     for (brand, base), g in groups.items():
         name = base if not brand or base.lower().startswith(brand.split()[-1].lower()) else f"{brand} {base}"
         extra = f" (색상·버전 {g['n']}종)" if g["n"] > 1 else ""
         lines.append(f"- **{name}**{extra} — {' / '.join(g['values'])}")
     lines.append("")
     if len(rows) >= MAX_ROWS:
-        lines.append(f"결과가 많아 {MAX_ROWS}개까지만 보여줬어요. 조건을 더 좁혀서 물어봐 주세요.")
-    lines.append(f"출처: 제조사 공식 페이지 ({len(rows)}개 모델)")
+        lines.append("브랜드나 종류(일렉·베이스·어쿠스틱)를 붙여서 다시 물어보면 좁혀서 보여줄게요.")
+    lines.append(f"출처: 제조사 공식 페이지 ({len(rows)}개 모델 표시)")
     return "\n".join(lines)
 
 
@@ -260,7 +314,8 @@ def answer_sql(q, llm):
         print(f"  (SQL 경로 실패 → 검색 경로로: {e})")
         return None
     LAST_SQL = sql
-    ans = render(q, cols, rows)
+    total, by = count_total(sql) if len(rows) >= MAX_ROWS else (None, [])
+    ans = render(q, cols, rows, total, by)
     if ans is not None:
         return ans, sql
     table = "\n".join([" | ".join(cols)] + [" | ".join("" if v is None else str(v) for v in r) for r in rows])
